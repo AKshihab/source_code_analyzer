@@ -51,10 +51,17 @@ WORKDIR /app
 # Install dependencies first so this layer is cached between code changes.
 # requirements.txt ends with "-e .", which needs setup.py and src/.
 # numpy<2 and pydantic<2 keep chromadb 0.4.4 and langchain 0.0.249 working.
+# chroma-hnswlib (needed by chromadb) is compiled from source, so a C++
+# compiler is installed for this step and removed again to keep the image small.
 COPY requirements.txt setup.py ./
 COPY src ./src
-RUN pip install --upgrade pip \
-    && pip install -r requirements.txt "numpy<2" "pydantic<2" gunicorn
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && pip install --upgrade pip \
+    && pip install -r requirements.txt "numpy<2" "pydantic<2" gunicorn \
+    && apt-get purge -y build-essential \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
 # Application code, templates, static files and the prebuilt repo_index
 COPY . .
