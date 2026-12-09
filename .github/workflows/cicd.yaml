@@ -1,0 +1,95 @@
+name: Deploy Source Code Analyzer Docker image to EC2
+
+# Runs on every push to main; can also be started by hand from the Actions tab
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+  workflow_dispatch:
+
+# Repository secrets this workflow needs (Settings > Secrets and variables > Actions):
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION, ECR_REPO
+#   EURI_API_KEY, EURI_BASE_URL, EURI_MODEL, NINJA_API_KEY
+# The EC2 instance must be registered as a self-hosted runner and have Docker
+# and the AWS CLI installed.
+
+env:
+  CONTAINER_NAME: code-analyzer
+  APP_PORT: "8000"
+
+jobs:
+  Continuous-Integration:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image to Amazon ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ secrets.ECR_REPO }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+  Continuous-Deployment:
+    needs: Continuous-Integration
+    runs-on: self-hosted
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Pull the new image
+        env:
+          IMAGE: ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_REPO }}:${{ github.sha }}
+        run: docker pull "$IMAGE"
+
+      # The app only needs its own API keys; AWS keys are not passed to it.
+      - name: Run Docker image to serve users
+        env:
+          IMAGE: ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_REPO }}:${{ github.sha }}
+          EURI_API_KEY: ${{ secrets.EURI_API_KEY }}
+          EURI_BASE_URL: ${{ secrets.EURI_BASE_URL }}
+          EURI_MODEL: ${{ secrets.EURI_MODEL }}
+          NINJA_API_KEY: ${{ secrets.NINJA_API_KEY }}
+        run: |
+          docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+          docker run -d \
+            --name "$CONTAINER_NAME" \
+            --restart unless-stopped \
+            -p "$APP_PORT:8000" \
+            -e EURI_API_KEY="$EURI_API_KEY" \
+            -e EURI_BASE_URL="$EURI_BASE_URL" \
+            -e EURI_MODEL="$EURI_MODEL" \
+            -e ninja_api_key="$NINJA_API_KEY" \
+            -e ninja_base_url="https://api.api-ninjas.com/v1" \
+            "$IMAGE"
+
+      - name: Remove old images
+        run: docker image prune -af --filter "until=24h" || true

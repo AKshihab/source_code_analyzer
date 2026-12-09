@@ -1,0 +1,28 @@
+# Secrets: mount .env at run time instead (see Dockerfile)
+.env
+.env.*
+
+# Git and editor files
+.git
+.gitignore
+.vscode
+.idea
+
+# Python caches and environments
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Runtime data: cloned repos and their indexes (mount as volumes if needed)
+repo/
+repos/
+indexes/
+db/
+
+# Notebooks, experiments and leftovers not needed to run the app
+research/
+template/
+static/jquery.min.js
