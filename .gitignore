@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Source code analyzer runtime data (cloned repos and their indexes)
+repo/
+repos/
+indexes/
+db/

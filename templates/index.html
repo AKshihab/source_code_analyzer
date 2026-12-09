@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Source Code Analyzer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">&lt;/&gt;</span>
+        <div>
+          <h1>Source Code Analyzer</h1>
+          <p>Ask questions about any GitHub repository</p>
+        </div>
+      </div>
+
+      <form id="repo-form" class="repo-form">
+        <label for="repo-url">GitHub repository URL</label>
+        <input id="repo-url" name="question" type="url" required
+               placeholder="https://github.com/user/repo" autocomplete="off">
+        <button id="repo-btn" type="submit">Analyze repository</button>
+      </form>
+
+      <div id="repo-status" class="status status-idle">
+        <span class="dot"></span>
+        <span id="repo-status-text">No repository indexed</span>
+      </div>
+
+      <div class="how">
+        <h2>How it works</h2>
+        <ol>
+          <li>The repository is cloned.</li>
+          <li>Python files are split into syntax-aware chunks.</li>
+          <li>Chunks are embedded and stored in Chroma.</li>
+          <li>Your question retrieves the most relevant code, and the LLM answers from it.</li>
+        </ol>
+      </div>
+
+      <button id="clear-btn" class="ghost" type="button">Clear chat</button>
+    </aside>
+
+    <main class="chat">
+      <div id="messages" class="messages">
+        <div class="msg bot">
+          <div class="avatar">AI</div>
+          <div class="bubble">
+            Hi! Index a repository on the left, then ask me things like
+            <em>"What does the training pipeline do?"</em> or
+            <em>"Where is the model loaded?"</em>
+          </div>
+        </div>
+      </div>
+
+      <form id="chat-form" class="chat-form">
+        <textarea id="chat-input" name="msg" rows="1"
+                  placeholder="Ask about the code…  (Enter to send, Shift+Enter for a new line)"
+                  required></textarea>
+        <button id="send-btn" type="submit" aria-label="Send">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <script>
+    const messages = document.getElementById("messages");
+    const chatForm = document.getElementById("chat-form");
+    const chatInput = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("send-btn");
+    const repoForm = document.getElementById("repo-form");
+    const repoBtn = document.getElementById("repo-btn");
+    const statusBox = document.getElementById("repo-status");
+    const statusText = document.getElementById("repo-status-text");
+
+    function escapeHtml(text) {
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                 .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    // Escape everything, then turn ```code``` and `code` into code blocks.
+    function formatAnswer(text) {
+      const parts = escapeHtml(text).split(/```/);
+      return parts.map((part, i) => {
+        if (i % 2 === 1) {
+          const code = part.replace(/^[\w+-]*\n/, "");
+          return `<pre><code>${code}</code></pre>`;
+        }
+        return part.replace(/`([^`\n]+)`/g, "<code>$1</code>")
+                   .replace(/\n/g, "<br>");
+      }).join("");
+    }
+
+    function addMessage(role, html) {
+      const row = document.createElement("div");
+      row.className = `msg ${role}`;
+      row.innerHTML = `<div class="avatar">${role === "user" ? "You" : "AI"}</div>
+                       <div class="bubble">${html}</div>`;
+      messages.appendChild(row);
+      messages.scrollTop = messages.scrollHeight;
+      return row;
+    }
+
+    function setStatus(state, text) {
+      statusBox.className = `status status-${state}`;
+      statusText.textContent = text;
+    }
+
+    async function postForm(url, data) {
+      const response = await fetch(url, { method: "POST", body: new URLSearchParams(data) });
+      if (!response.ok) throw new Error(`Server returned ${response.status}`);
+      return response;
+    }
+
+    repoForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const url = document.getElementById("repo-url").value.trim();
+      if (!url) return;
+      repoBtn.disabled = true;
+      setStatus("busy", "Cloning and indexing…");
+      try {
+        await postForm("/chatbot", { question: url });
+        setStatus("ready", `Indexed: ${url.replace(/^https?:\/\/(www\.)?github\.com\//, "")}`);
+      } catch (error) {
+        setStatus("error", `Indexing failed: ${error.message}`);
+      } finally {
+        repoBtn.disabled = false;
+      }
+    });
+
+    chatForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const msg = chatInput.value.trim();
+      if (!msg) return;
+      addMessage("user", escapeHtml(msg).replace(/\n/g, "<br>"));
+      chatInput.value = "";
+      chatInput.style.height = "auto";
+      sendBtn.disabled = true;
+      const pending = addMessage("bot", '<span class="typing"><i></i><i></i><i></i></span>');
+      try {
+        const response = await postForm("/get", { msg });
+        pending.querySelector(".bubble").innerHTML = formatAnswer(await response.text());
+      } catch (error) {
+        pending.querySelector(".bubble").innerHTML =
+          `<span class="error-text">Something went wrong: ${escapeHtml(error.message)}</span>`;
+      } finally {
+        sendBtn.disabled = false;
+        messages.scrollTop = messages.scrollHeight;
+        chatInput.focus();
+      }
+    });
+
+    chatInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        chatForm.requestSubmit();
+      }
+    });
+
+    chatInput.addEventListener("input", () => {
+      chatInput.style.height = "auto";
+      chatInput.style.height = Math.min(chatInput.scrollHeight, 180) + "px";
+    });
+
+    document.getElementById("clear-btn").addEventListener("click", () => {
+      messages.querySelectorAll(".msg:not(:first-child)").forEach((m) => m.remove());
+    });
+  </script>
+</body>
+</html>
